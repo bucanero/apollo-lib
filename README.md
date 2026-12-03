@@ -14,13 +14,14 @@ The library is cross-platform and is required to build:
 - [Apollo Save Tool PS4](https://github.com/bucanero/apollo-ps4)
 - [Apollo Save Tool PSP](https://github.com/bucanero/apollo-psp)
 - [Apollo Save Tool PS Vita](https://github.com/bucanero/apollo-vita)
+- [Apollo Save Tool Dreamcast](https://github.com/bucanero/apollo-dc)
 - [Apollo Save Patcher](https://github.com/bucanero/apollo-patcher) (Windows/Linux/Mac)
 
 ## Supported Code formats
 
-- Save Wizard / Game Genie
-- Bruteforce Save Data scripts
-- Python scripts (MicroPython)
+- [Save Wizard / Game Genie](https://bucanero.github.io/apollo-lib/savewizard.html)
+- [Bruteforce Save Data scripts](https://bucanero.github.io/apollo-lib/bsd.html)
+- [Python scripts](https://bucanero.github.io/apollo-lib/python.html) (MicroPython)
 
 ### Save Wizard / Game Genie
 
@@ -169,7 +170,7 @@ default because it is smaller than MicroPython's own stack limit.
 ## Dependencies
 
 This library requires:
-* [PolarSSL](https://github.com/bucanero/oosdk_libraries/tree/master/polarssl-1.3.9)
+* [mbedTLS](https://github.com/Mbed-TLS/mbedtls/releases/tag/v2.16.12) / [PolarSSL](https://github.com/bucanero/oosdk_libraries/tree/master/polarssl-1.3.9)
 * zlib
 
 ## License
