@@ -1,12 +1,13 @@
 TARGET = dc-libapollo.a
 OBJS = source/crc_util.o source/decrypt.o source/list.o source/loader.o source/offzip.o source/packzip.o \
-			source/patches.o source/wildcard.o source/upy.o
-KOS_CFLAGS += -Iinclude -I${KOS_PORTS}/include/zlib -D_GNU_SOURCE
+			source/patches.o source/wildcard.o source/upy.o \
+			source/web/webserver.o
+KOS_CFLAGS += -Iinclude -Isource/web -I${KOS_PORTS}/include/zlib -D_GNU_SOURCE
 
 include ${KOS_PORTS}/scripts/lib.mk
 
 install: defaultall
 	@echo Copying...
-	@cp -frv include/apollo.h $(KOS_PORTS)/include
+	@cp -frv include/apollo.h include/apollo_web.h $(KOS_PORTS)/include
 	@cp -frv $(TARGET) $(KOS_PORTS)/lib/libapollo.a
 	@echo lib installed!

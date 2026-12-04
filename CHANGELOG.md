@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.1.0 — unreleased
+
+### ✨ New features
+
+- **Web server** (`include/apollo_web.h`, `source/web/`): the embedded HTTP server from dbglogger, moved here so all Apollo platforms can share it. It is built for Dreamcast and PS2 for now. The API is dbglogger's `dbg_webserver_*` renamed to `web_server_*` / `web_request_t` / `web_response_t`, so other platforms can move over later with a rename.
+  - Worker threads wait on a queue instead of polling, and `web_server_stop()` joins every thread.
+  - Requests are read until the end of the headers, with a timeout. Malformed requests get `400`/`501` instead of crashing, and the query string is ignored.
+  - Responses are sent completely, even when `send()` returns a partial write.
+  - Directory listings are sorted (folders first), use absolute links, and escape names with spaces, `%`, `#`, `&`, `<` or quotes.
+  - `web_set_root_devices()` sets the devices listed at `/` (PS2 defaults to `mc0:`, `mc1:` and `mass:`). Absolute mount points (`/cd`, `/sd`) serve only paths inside them and refuse `..` paths.
+  - Slow or stalled clients time out, and connections close only after the client has the whole response.
+  - `web_html_escape()` and `web_printf()` help an app's own handler build HTML pages.
+  - POST requests: handlers can read the body (`web_body_read()`, `web_body_read_all()`), form fields (`web_form_value()`) and `multipart/form-data` uploads, streamed part by part (`web_multipart_next()`, `web_multipart_read()`, `web_multipart_save()`). `Expect: 100-continue` is answered when the handler starts reading; bodies without a `Content-Length` (or chunked) get `411`.
+
 ## 3.0.0 — 2026-10-08
 
 Changes since [v2.1.0](https://github.com/bucanero/apollo-lib/releases/tag/v2.1.0).

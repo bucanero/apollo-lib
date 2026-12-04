@@ -1,12 +1,13 @@
 TARGET    = ps2-libapollo.a
 OBJS      = source/crc_util.o source/decrypt.o source/list.o source/loader.o source/offzip.o source/packzip.o \
-			source/patches.o source/wildcard.o source/upy.o
+			source/patches.o source/wildcard.o source/upy.o \
+			source/web/webserver.o
 
 PREFIX   = $(PS2DEV)/ee/bin/mips64r5900el-ps2-elf
 CC       = $(PREFIX)-gcc
 CXX      = $(PREFIX)-g++
 AR       = $(PREFIX)-ar
-CFLAGS   = -Wl,-q -Wall -O2 -D_EE -G0 -D__PS2__ -D_GNU_SOURCE -Iinclude -I$(PS2SDK)/ports/include
+CFLAGS   = -Wl,-q -Wall -O2 -D_EE -G0 -D__PS2__ -D_GNU_SOURCE -Iinclude -Isource/web -I$(PS2SDK)/ports/include -I$(PS2SDK)/common/include -I$(PS2SDK)/ee/include
 CXXFLAGS = $(CFLAGS) -std=gnu++11
 
 .PHONY: all clean
@@ -22,6 +23,6 @@ clean:
 
 install: $(TARGET)
 	@echo Copying...
-	@cp -frv include/apollo.h $(PS2SDK)/ports/include
+	@cp -frv include/apollo.h include/apollo_web.h $(PS2SDK)/ports/include
 	@cp -frv $(TARGET) $(PS2SDK)/ports/lib/libapollo.a
 	@echo lib installed!

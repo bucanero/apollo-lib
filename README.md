@@ -87,6 +87,48 @@ One Python API changed with it: `ucrypto.mgs_pw()` takes that save type as a
 required third argument, `ucrypto.mgs_pw(DECRYPT, data, 0)`. The rest of the
 module is **unchanged**.
 
+### Web server
+
+[`include/apollo_web.h`](include/apollo_web.h) is a small embedded HTTP/1.0
+server (GET, HEAD and POST), used by the Apollo apps to share saves and files over
+the local network. It is built for Dreamcast (`Makefile.DC`) and PS2
+(`Makefile.ps2`) from [`source/web/`](source/web/). The PS3 and PS4 Makefiles
+only compile the top level of `source/`, so they don't build it yet. It also
+compiles on Linux and macOS (with `-lpthread`), to test it on a computer.
+
+```c
+#include <apollo_web.h>
+
+web_server_start(8080, web_simple_handler, NULL);  // browse the file system
+// ... wait for the user ...
+web_server_stop();
+```
+
+A handler gets the URL-decoded path and answers with a file path, or with a
+buffer in memory and its size; `web_printf()` and `web_html_escape()` help it
+build HTML pages.
+See the header for the details.
+
+For a POST, the handler reads the body while it runs: `web_body_read()` /
+`web_body_read_all()` for the raw body, `web_form_value()` for form fields, and
+`web_multipart_next()` / `web_multipart_read()` / `web_multipart_save()` for
+`multipart/form-data` uploads, which stream to disk without holding the file
+in memory:
+
+```c
+web_part_t part;
+
+while (web_multipart_next(req, &part) == 1)
+    if (part.filename[0])
+        web_multipart_save(req, path_for(part.filename));   // the app picks the path
+```
+`source/web/web_port.h` holds the per-platform settings (threads, `poll` or
+`select`, the devices listed at `/`).
+
+The API matches dbglogger's `dbg_webserver_*` with new names
+(`dWebRequest_t` → `web_request_t`, `dbg_webserver_start()` →
+`web_server_start()`, and so on), so an app can move over with a rename.
+
 ## CLI Tools
 
 [Apollo command-line tools](https://github.com/bucanero/apollo-lib/releases/latest) are useful for code creators and developers, to test SW codes and BSD scripts locally on a computer.
