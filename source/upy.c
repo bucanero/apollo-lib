@@ -38165,10 +38165,21 @@ STATIC bool micropy_compress_buffer(struct _mp_state_ctx_t *mp_state,
         return false;
     }
     
-    micropy_vstr_add_strn(mp_state, compressed_out, (const char*)compressed, max_compressed_size - stream.avail_out);
+    size_t compressed_size = max_compressed_size - stream.avail_out;
     deflateEnd(&stream);
+
+    // growing compressed_out can raise MemoryError (GC heap) and longjmp past
+    // this function: free the native buffer before re-raising, or it leaks
+    nlr_buf_t nlr;
+    if (micropy_nlr_push(mp_state, &nlr) == 0) {
+        micropy_vstr_add_strn(mp_state, compressed_out, (const char*)compressed, compressed_size);
+        micropy_nlr_pop(mp_state);
+    } else {
+        (free)(compressed);
+        micropy_nlr_jump(mp_state, nlr.ret_val);
+    }
     (free)(compressed);
-    
+
     return true;
 }
 
