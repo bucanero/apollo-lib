@@ -3688,6 +3688,10 @@ bool micropy_mpz_as_uint_checked(struct _mp_state_ctx_t *mp_state, const mpz_t *
 
 // writes at most len bytes to buf (so buf should be zeroed before calling)
 void micropy_mpz_as_bytes(struct _mp_state_ctx_t *mp_state, const mpz_t *z, bool big_endian, mp_uint_t len, byte *buf) {
+    // the loop below writes a byte before checking for the end of buf
+    if (len == 0) {
+        return;
+    }
     byte *b = buf;
     if (big_endian) {
         b += len;
@@ -3773,8 +3777,10 @@ void micropy_mpz_set_from_bytes(struct _mp_state_ctx_t *mp_state, mpz_t *z, bool
         d >>= DIG_SIZE;
         num_bits -= DIG_SIZE;
     }
-    if (d) {
+    // with digits narrower than a byte, more than one digit can be left in d
+    while (d) {
         z->dig[z->len++] = d & DIG_MASK;
+        d >>= DIG_SIZE;
     }
 
     z->len = micropy_mpn_remove_trailing_zeros(mp_state, z->dig, z->dig + z->len);
@@ -23611,11 +23617,12 @@ STATIC bool micropy_int_byteorder_is_big(struct _mp_state_ctx_t *mp_state, size_
     if (n_args <= idx) {
         return false;
     }
-    const char *order = micropy_obj_str_get_str(mp_state, args[idx]);
-    if (strcmp(order, "big") == 0) {
+    mp_uint_t len;
+    const char *order = micropy_obj_str_get_data(mp_state, args[idx], &len);
+    if (len == 3 && memcmp(order, "big", 3) == 0) {
         return true;
     }
-    if (strcmp(order, "little") != 0) {
+    if (len != 6 || memcmp(order, "little", 6) != 0) {
         micropy_nlr_raise(mp_state, micropy_obj_new_exception_msg(mp_state, &mp_type_ValueError, "byteorder must be either 'little' or 'big'"));
     }
     return false;
@@ -38264,6 +38271,14 @@ STATIC mp_obj_t micropy_mod_uzlib_offzip(struct _mp_state_ctx_t *mp_state, size_
         micropy_nlr_raise(mp_state, micropy_obj_new_exception_msg_varg(mp_state, &mp_type_ValueError, "offZip init error"));
     }
 
+    // the allocations below can raise MemoryError and longjmp past this
+    // function: free the native offzip context before re-raising
+    nlr_buf_t nlr;
+    if (micropy_nlr_push(mp_state, &nlr) != 0) {
+        offzip_free(ozfd);
+        micropy_nlr_jump(mp_state, nlr.ret_val);
+    }
+
     list = micropy_obj_new_list(mp_state, 0, NULL);
 
     while (offzip_search(ozfd) == Z_OK)
@@ -38285,6 +38300,7 @@ STATIC mp_obj_t micropy_mod_uzlib_offzip(struct _mp_state_ctx_t *mp_state, size_
         DEBUG_printf("Found compressed block at offset 0x%08x: %d -> %d\n", offz, inlen, outlen);
     }
 
+    micropy_nlr_pop(mp_state);
     offzip_free(ozfd);
 
     return list;
