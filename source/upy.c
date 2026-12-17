@@ -38106,7 +38106,17 @@ STATIC bool micropy_decompress_buffer_dynamic(struct _mp_state_ctx_t *mp_state,
         // Update total output size
         size_t bytes_produced = CHUNK_SIZE - stream.avail_out;
 
-        micropy_vstr_add_strn(mp_state, decompressed, (const char*)out_buffer, bytes_produced);
+        // growing decompressed can raise MemoryError and longjmp past this
+        // function: end the stream (native zlib state) before re-raising
+        nlr_buf_t nlr;
+        if (micropy_nlr_push(mp_state, &nlr) == 0) {
+            micropy_vstr_add_strn(mp_state, decompressed, (const char*)out_buffer, bytes_produced);
+            micropy_nlr_pop(mp_state);
+        } else {
+            inflateEnd(&stream);
+            free(out_buffer);
+            micropy_nlr_jump(mp_state, nlr.ret_val);
+        }
         DEBUG_printf("Decompressed chunk: %zu bytes, total: %zu bytes\n", bytes_produced, stream.total_out);
     } while (ret != Z_STREAM_END);
     
