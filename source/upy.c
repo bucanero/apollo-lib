@@ -17220,6 +17220,23 @@ void micropy_seq_multiply(struct _mp_state_ctx_t *mp_state, const void *items, m
 
 #if MICROPY_PY_BUILTINS_SLICE
 
+// Slice bound as a machine word. An int too large for one is clipped to the
+// smallest/largest small int instead of raising OverflowError: callers then
+// clip it to the sequence length, as CPython does (b"abc"[:1 << 70] == b"abc")
+STATIC mp_int_t micropy_slice_bound(struct _mp_state_ctx_t *mp_state, mp_obj_t o) {
+    #if MICROPY_LONGINT_IMPL == MICROPY_LONGINT_IMPL_MPZ
+    if (MP_OBJ_IS_TYPE(o, &mp_type_int)) {
+        const mp_obj_int_t *self = MP_OBJ_TO_PTR(o);
+        mp_int_t v;
+        if (!micropy_mpz_as_int_checked(mp_state, &self->mpz, &v)) {
+            return self->mpz.neg ? MP_SMALL_INT_MIN : MP_SMALL_INT_MAX;
+        }
+        return v;
+    }
+    #endif
+    return micropy_obj_get_int(mp_state, o);
+}
+
 bool micropy_seq_get_fast_slice_indexes(struct _mp_state_ctx_t *mp_state, mp_uint_t len, mp_obj_t slice, mp_bound_slice_t *indexes) {
     mp_obj_t ostart, ostop, ostep;
     mp_int_t start, stop;
@@ -17230,12 +17247,12 @@ bool micropy_seq_get_fast_slice_indexes(struct _mp_state_ctx_t *mp_state, mp_uin
     if (ostart == mp_const_none) {
         start = 0;
     } else {
-        start = micropy_obj_get_int(mp_state, ostart);
+        start = micropy_slice_bound(mp_state, ostart);
     }
     if (ostop == mp_const_none) {
         stop = len;
     } else {
-        stop = micropy_obj_get_int(mp_state, ostop);
+        stop = micropy_slice_bound(mp_state, ostop);
     }
 
     // Unlike subscription, out-of-bounds slice indexes are never error
@@ -29107,6 +29124,11 @@ const byte *micropy_str_index_to_ptr(struct _mp_state_ctx_t *mp_state, const mp_
     // string; an out-of-bounds index will be caught in the loops below.)
     if (MP_OBJ_IS_SMALL_INT(index)) {
         i = MP_OBJ_SMALL_INT_VALUE(index);
+#if MICROPY_PY_BUILTINS_SLICE
+    } else if (is_slice && MP_OBJ_IS_TYPE(index, &mp_type_int)) {
+        // the loops below clip it to the string
+        i = micropy_slice_bound(mp_state, index);
+#endif
     } else if (!micropy_obj_get_int_maybe(mp_state, index, &i)) {
         micropy_nlr_raise(mp_state, micropy_obj_new_exception_msg_varg(mp_state, &mp_type_TypeError, "string indices must be integers, not %s", micropy_obj_get_type_str(mp_state, index)));
     }
