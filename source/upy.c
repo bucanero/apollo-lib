@@ -3688,6 +3688,10 @@ bool micropy_mpz_as_uint_checked(struct _mp_state_ctx_t *mp_state, const mpz_t *
 
 // writes at most len bytes to buf (so buf should be zeroed before calling)
 void micropy_mpz_as_bytes(struct _mp_state_ctx_t *mp_state, const mpz_t *z, bool big_endian, mp_uint_t len, byte *buf) {
+    // the loop below writes a byte before checking for the end of buf
+    if (len == 0) {
+        return;
+    }
     byte *b = buf;
     if (big_endian) {
         b += len;
@@ -3746,6 +3750,40 @@ void micropy_mpz_as_bytes(struct _mp_state_ctx_t *mp_state, const mpz_t *z, bool
             *b++ = val;
         }
     }
+}
+
+// sets z to the unsigned value of len bytes at buf (upstream mpz_set_from_bytes)
+void micropy_mpz_set_from_bytes(struct _mp_state_ctx_t *mp_state, mpz_t *z, bool big_endian, mp_uint_t len, const byte *buf) {
+    int delta = 1;
+    if (big_endian) {
+        buf += len - 1;
+        delta = -1;
+    }
+
+    micropy_mpz_need_dig(mp_state, z, (len * 8 + DIG_SIZE - 1) / DIG_SIZE);
+
+    mpz_dbl_dig_t d = 0;
+    int num_bits = 0;
+    z->neg = 0;
+    z->len = 0;
+    while (len) {
+        while (len && num_bits < DIG_SIZE) {
+            d |= (mpz_dbl_dig_t)*buf << num_bits;
+            num_bits += 8;
+            buf += delta;
+            len--;
+        }
+        z->dig[z->len++] = d & DIG_MASK;
+        d >>= DIG_SIZE;
+        num_bits -= DIG_SIZE;
+    }
+    // with digits narrower than a byte, more than one digit can be left in d
+    while (d) {
+        z->dig[z->len++] = d & DIG_MASK;
+        d >>= DIG_SIZE;
+    }
+
+    z->len = micropy_mpn_remove_trailing_zeros(mp_state, z->dig, z->dig + z->len);
 }
 
 #if MICROPY_PY_BUILTINS_FLOAT
@@ -17182,20 +17220,41 @@ void micropy_seq_multiply(struct _mp_state_ctx_t *mp_state, const void *items, m
 
 #if MICROPY_PY_BUILTINS_SLICE
 
+// Slice bound as a machine word. An int too large for one saturates to the
+// mp_int_t limits instead of raising OverflowError: callers then clip it to
+// the sequence length, as CPython does (b"abc"[:1 << 70] == b"abc"). Not the
+// small-int limits: a range can be longer than MP_SMALL_INT_MAX
+STATIC mp_int_t micropy_slice_bound(struct _mp_state_ctx_t *mp_state, mp_obj_t o) {
+    #if MICROPY_LONGINT_IMPL == MICROPY_LONGINT_IMPL_MPZ
+    if (MP_OBJ_IS_TYPE(o, &mp_type_int)) {
+        const mp_obj_int_t *self = MP_OBJ_TO_PTR(o);
+        mp_int_t v;
+        if (!micropy_mpz_as_int_checked(mp_state, &self->mpz, &v)) {
+            const mp_int_t max = (mp_int_t)(((mp_uint_t)-1) >> 1);
+            return self->mpz.neg ? -max - 1 : max;
+        }
+        return v;
+    }
+    #endif
+    return micropy_obj_get_int(mp_state, o);
+}
+
 bool micropy_seq_get_fast_slice_indexes(struct _mp_state_ctx_t *mp_state, mp_uint_t len, mp_obj_t slice, mp_bound_slice_t *indexes) {
     mp_obj_t ostart, ostop, ostep;
     mp_int_t start, stop;
     micropy_obj_slice_get(mp_state, slice, &ostart, &ostop, &ostep);
 
+    // indexes may be long ints (mpz) that fit a small int, e.g. results of
+    // arithmetic on values above 2^62, so they must not be read as small ints
     if (ostart == mp_const_none) {
         start = 0;
     } else {
-        start = MP_OBJ_SMALL_INT_VALUE(ostart);
+        start = micropy_slice_bound(mp_state, ostart);
     }
     if (ostop == mp_const_none) {
         stop = len;
     } else {
-        stop = MP_OBJ_SMALL_INT_VALUE(ostop);
+        stop = micropy_slice_bound(mp_state, ostop);
     }
 
     // Unlike subscription, out-of-bounds slice indexes are never error
@@ -17222,8 +17281,10 @@ bool micropy_seq_get_fast_slice_indexes(struct _mp_state_ctx_t *mp_state, mp_uin
     indexes->stop = stop;
 
     if (ostep != mp_const_none && ostep != MP_OBJ_NEW_SMALL_INT(1)) {
-        indexes->step = MP_OBJ_SMALL_INT_VALUE(ostep);
-        return false;
+        indexes->step = micropy_obj_get_int(mp_state, ostep);
+        if (indexes->step != 1) {
+            return false;
+        }
     }
     indexes->step = 1;
     return true;
@@ -23570,21 +23631,42 @@ mp_obj_t micropy_obj_int_binary_op_extra_cases(struct _mp_state_ctx_t *mp_state,
     return MP_OBJ_NULL; // op not supported
 }
 
+// byteorder argument: 'big' or 'little' (default, kept for existing scripts)
+STATIC bool micropy_int_byteorder_is_big(struct _mp_state_ctx_t *mp_state, size_t n_args, const mp_obj_t *args, size_t idx) {
+    if (n_args <= idx) {
+        return false;
+    }
+    mp_uint_t len;
+    const char *order = micropy_obj_str_get_data(mp_state, args[idx], &len);
+    if (len == 3 && memcmp(order, "big", 3) == 0) {
+        return true;
+    }
+    if (len != 6 || memcmp(order, "little", 6) != 0) {
+        micropy_nlr_raise(mp_state, micropy_obj_new_exception_msg(mp_state, &mp_type_ValueError, "byteorder must be either 'little' or 'big'"));
+    }
+    return false;
+}
+
 // this is a classmethod
 STATIC mp_obj_t micropy_int_from_bytes(struct _mp_state_ctx_t *mp_state, size_t n_args, const mp_obj_t *args) {
-    // TODO: Support long ints
-    // TODO: Support byteorder param (assumes 'little' at the moment)
     // TODO: Support signed param (assumes signed=False at the moment)
-    (void)n_args;
+    bool big_endian = micropy_int_byteorder_is_big(mp_state, n_args, args, 2);
 
     // get the buffer info
     mp_buffer_info_t bufinfo;
     micropy_get_buffer_raise(mp_state, args[1], &bufinfo, MP_BUFFER_READ);
+    const byte *buf = (const byte*)bufinfo.buf;
+
+    #if MICROPY_LONGINT_IMPL == MICROPY_LONGINT_IMPL_MPZ
+    if (bufinfo.len > sizeof(mp_uint_t)) {
+        return micropy_obj_int_from_bytes_impl(mp_state, big_endian, bufinfo.len, buf);
+    }
+    #endif
 
     // convert the bytes to an integer
     mp_uint_t value = 0;
-    for (const byte* buf = (const byte*)bufinfo.buf + bufinfo.len - 1; buf >= (byte*)bufinfo.buf; buf--) {
-        value = (value << 8) | *buf;
+    for (size_t i = 0; i < bufinfo.len; i++) {
+        value = (value << 8) | buf[big_endian ? i : bufinfo.len - 1 - i];
     }
 
     return micropy_obj_new_int_from_uint(mp_state, value);
@@ -23594,11 +23676,13 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(int_from_bytes_fun_obj, 2, 3, micropy
 STATIC MP_DEFINE_CONST_CLASSMETHOD_OBJ(int_from_bytes_obj, MP_ROM_PTR(&int_from_bytes_fun_obj));
 
 STATIC mp_obj_t micropy_int_to_bytes(struct _mp_state_ctx_t *mp_state, size_t n_args, const mp_obj_t *args) {
-    // TODO: Support byteorder param (assumes 'little')
     // TODO: Support signed param (assumes signed=False)
-    (void)n_args;
+    bool big_endian = micropy_int_byteorder_is_big(mp_state, n_args, args, 2);
 
-    mp_uint_t len = MP_OBJ_SMALL_INT_VALUE(args[1]);
+    mp_int_t len = micropy_obj_get_int(mp_state, args[1]);
+    if (len < 0) {
+        micropy_nlr_raise(mp_state, micropy_obj_new_exception_msg(mp_state, &mp_type_ValueError, "length must be non-negative"));
+    }
 
     vstr_t vstr;
     micropy_vstr_init_len(mp_state, &vstr, len);
@@ -23607,12 +23691,13 @@ STATIC mp_obj_t micropy_int_to_bytes(struct _mp_state_ctx_t *mp_state, size_t n_
 
     #if MICROPY_LONGINT_IMPL != MICROPY_LONGINT_IMPL_NONE
     if (!MP_OBJ_IS_SMALL_INT(args[0])) {
-        micropy_obj_int_to_bytes_impl(mp_state, args[0], false, len, data);
+        micropy_obj_int_to_bytes_impl(mp_state, args[0], big_endian, len, data);
     } else
     #endif
     {
         mp_int_t val = MP_OBJ_SMALL_INT_VALUE(args[0]);
-        micropy_binary_set_int(mp_state, MIN((size_t)len, sizeof(val)), false, data, val);
+        size_t val_len = MIN((size_t)len, sizeof(val));
+        micropy_binary_set_int(mp_state, val_len, big_endian, data + (big_endian ? len - val_len : 0), val);
     }
 
     return micropy_obj_new_str_from_vstr(mp_state, &mp_type_bytes, &vstr);
@@ -24057,6 +24142,18 @@ void micropy_obj_int_to_bytes_impl(struct _mp_state_ctx_t *mp_state, mp_obj_t se
     assert(MP_OBJ_IS_TYPE(self_in, &mp_type_int));
     mp_obj_int_t *self = MP_OBJ_TO_PTR(self_in);
     micropy_mpz_as_bytes(mp_state, &self->mpz, big_endian, len, buf);
+}
+
+// unsigned value of len bytes, as a small int when it fits
+mp_obj_t micropy_obj_int_from_bytes_impl(struct _mp_state_ctx_t *mp_state, bool big_endian, mp_uint_t len, const byte *buf) {
+    mp_obj_int_t *o = micropy_obj_int_new_mpz(mp_state);
+    micropy_mpz_set_from_bytes(mp_state, &o->mpz, big_endian, len, buf);
+
+    mp_int_t value;
+    if (micropy_mpz_as_int_checked(mp_state, &o->mpz, &value) && MP_SMALL_INT_FITS(value)) {
+        return MP_OBJ_NEW_SMALL_INT(value);
+    }
+    return MP_OBJ_FROM_PTR(o);
 }
 
 int micropy_obj_int_sign(struct _mp_state_ctx_t *mp_state, mp_obj_t self_in) {
@@ -29029,6 +29126,11 @@ const byte *micropy_str_index_to_ptr(struct _mp_state_ctx_t *mp_state, const mp_
     // string; an out-of-bounds index will be caught in the loops below.)
     if (MP_OBJ_IS_SMALL_INT(index)) {
         i = MP_OBJ_SMALL_INT_VALUE(index);
+#if MICROPY_PY_BUILTINS_SLICE
+    } else if (is_slice && MP_OBJ_IS_TYPE(index, &mp_type_int)) {
+        // the loops below clip it to the string
+        i = micropy_slice_bound(mp_state, index);
+#endif
     } else if (!micropy_obj_get_int_maybe(mp_state, index, &i)) {
         micropy_nlr_raise(mp_state, micropy_obj_new_exception_msg_varg(mp_state, &mp_type_TypeError, "string indices must be integers, not %s", micropy_obj_get_type_str(mp_state, index)));
     }
@@ -38035,7 +38137,17 @@ STATIC bool micropy_decompress_buffer_dynamic(struct _mp_state_ctx_t *mp_state,
         // Update total output size
         size_t bytes_produced = CHUNK_SIZE - stream.avail_out;
 
-        micropy_vstr_add_strn(mp_state, decompressed, (const char*)out_buffer, bytes_produced);
+        // growing decompressed can raise MemoryError and longjmp past this
+        // function: end the stream (native zlib state) before re-raising
+        nlr_buf_t nlr;
+        if (micropy_nlr_push(mp_state, &nlr) == 0) {
+            micropy_vstr_add_strn(mp_state, decompressed, (const char*)out_buffer, bytes_produced);
+            micropy_nlr_pop(mp_state);
+        } else {
+            inflateEnd(&stream);
+            free(out_buffer);
+            micropy_nlr_jump(mp_state, nlr.ret_val);
+        }
         DEBUG_printf("Decompressed chunk: %zu bytes, total: %zu bytes\n", bytes_produced, stream.total_out);
     } while (ret != Z_STREAM_END);
     
@@ -38061,7 +38173,9 @@ STATIC bool micropy_compress_buffer(struct _mp_state_ctx_t *mp_state,
 
     // Calculate maximum possible compressed size
     max_compressed_size = compressBound(data_size);
-    compressed = (unsigned char*)malloc(max_compressed_size);
+    // temporary work buffer: (malloc)/(free) bypass the macros that map them to
+    // the GC heap, which may not have a contiguous block as large as the input
+    compressed = (unsigned char*)(malloc)(max_compressed_size);
 
     if (!compressed) {
         return false;
@@ -38075,7 +38189,7 @@ STATIC bool micropy_compress_buffer(struct _mp_state_ctx_t *mp_state,
 
     if (deflateInit2(&stream, level, Z_DEFLATED, wbits, 9, Z_DEFAULT_STRATEGY)) {
         DEBUG_printf("Error: zlib initialization error");
-        free(compressed);
+        (free)(compressed);
         return false;
     }
 
@@ -38087,15 +38201,26 @@ STATIC bool micropy_compress_buffer(struct _mp_state_ctx_t *mp_state,
     ret = deflate(&stream, Z_FINISH);
     
     if (ret != Z_STREAM_END) {
-        free(compressed);
+        (free)(compressed);
         deflateEnd(&stream);
         return false;
     }
     
-    micropy_vstr_add_strn(mp_state, compressed_out, (const char*)compressed, max_compressed_size - stream.avail_out);
+    size_t compressed_size = max_compressed_size - stream.avail_out;
     deflateEnd(&stream);
-    free(compressed);
-    
+
+    // growing compressed_out can raise MemoryError (GC heap) and longjmp past
+    // this function: free the native buffer before re-raising, or it leaks
+    nlr_buf_t nlr;
+    if (micropy_nlr_push(mp_state, &nlr) == 0) {
+        micropy_vstr_add_strn(mp_state, compressed_out, (const char*)compressed, compressed_size);
+        micropy_nlr_pop(mp_state);
+    } else {
+        (free)(compressed);
+        micropy_nlr_jump(mp_state, nlr.ret_val);
+    }
+    (free)(compressed);
+
     return true;
 }
 
@@ -38170,6 +38295,14 @@ STATIC mp_obj_t micropy_mod_uzlib_offzip(struct _mp_state_ctx_t *mp_state, size_
         micropy_nlr_raise(mp_state, micropy_obj_new_exception_msg_varg(mp_state, &mp_type_ValueError, "offZip init error"));
     }
 
+    // the allocations below can raise MemoryError and longjmp past this
+    // function: free the native offzip context before re-raising
+    nlr_buf_t nlr;
+    if (micropy_nlr_push(mp_state, &nlr) != 0) {
+        offzip_free(ozfd);
+        micropy_nlr_jump(mp_state, nlr.ret_val);
+    }
+
     list = micropy_obj_new_list(mp_state, 0, NULL);
 
     while (offzip_search(ozfd) == Z_OK)
@@ -38191,6 +38324,7 @@ STATIC mp_obj_t micropy_mod_uzlib_offzip(struct _mp_state_ctx_t *mp_state, size_
         DEBUG_printf("Found compressed block at offset 0x%08x: %d -> %d\n", offz, inlen, outlen);
     }
 
+    micropy_nlr_pop(mp_state);
     offzip_free(ozfd);
 
     return list;

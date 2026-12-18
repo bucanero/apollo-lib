@@ -3360,6 +3360,7 @@ mp_int_t micropy_mpz_hash(struct _mp_state_ctx_t *mp_state, const mpz_t *z);
 bool micropy_mpz_as_int_checked(struct _mp_state_ctx_t *mp_state, const mpz_t *z, mp_int_t *value);
 bool micropy_mpz_as_uint_checked(struct _mp_state_ctx_t *mp_state, const mpz_t *z, mp_uint_t *value);
 void micropy_mpz_as_bytes(struct _mp_state_ctx_t *mp_state, const mpz_t *z, bool big_endian, mp_uint_t len, byte *buf);
+void micropy_mpz_set_from_bytes(struct _mp_state_ctx_t *mp_state, mpz_t *z, bool big_endian, mp_uint_t len, const byte *buf);
 #if MICROPY_PY_BUILTINS_FLOAT
 mp_float_t micropy_mpz_as_float(struct _mp_state_ctx_t *mp_state, const mpz_t *z);
 #endif
@@ -4599,6 +4600,7 @@ char *micropy_obj_int_formatted_impl(struct _mp_state_ctx_t *mp_state, char **bu
                                 int base, const char *prefix, char base_char, char comma);
 mp_int_t micropy_obj_int_hash(struct _mp_state_ctx_t *mp_state, mp_obj_t self_in);
 void micropy_obj_int_to_bytes_impl(struct _mp_state_ctx_t *mp_state, mp_obj_t self_in, bool big_endian, mp_uint_t len, byte *buf);
+mp_obj_t micropy_obj_int_from_bytes_impl(struct _mp_state_ctx_t *mp_state, bool big_endian, mp_uint_t len, const byte *buf);
 int micropy_obj_int_sign(struct _mp_state_ctx_t *mp_state, mp_obj_t self_in);
 mp_obj_t micropy_obj_int_abs(struct _mp_state_ctx_t *mp_state, mp_obj_t self_in);
 mp_obj_t micropy_obj_int_unary_op(struct _mp_state_ctx_t *mp_state, mp_uint_t op, mp_obj_t o_in);
