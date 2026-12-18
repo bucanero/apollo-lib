@@ -17220,16 +17220,18 @@ void micropy_seq_multiply(struct _mp_state_ctx_t *mp_state, const void *items, m
 
 #if MICROPY_PY_BUILTINS_SLICE
 
-// Slice bound as a machine word. An int too large for one is clipped to the
-// smallest/largest small int instead of raising OverflowError: callers then
-// clip it to the sequence length, as CPython does (b"abc"[:1 << 70] == b"abc")
+// Slice bound as a machine word. An int too large for one saturates to the
+// mp_int_t limits instead of raising OverflowError: callers then clip it to
+// the sequence length, as CPython does (b"abc"[:1 << 70] == b"abc"). Not the
+// small-int limits: a range can be longer than MP_SMALL_INT_MAX
 STATIC mp_int_t micropy_slice_bound(struct _mp_state_ctx_t *mp_state, mp_obj_t o) {
     #if MICROPY_LONGINT_IMPL == MICROPY_LONGINT_IMPL_MPZ
     if (MP_OBJ_IS_TYPE(o, &mp_type_int)) {
         const mp_obj_int_t *self = MP_OBJ_TO_PTR(o);
         mp_int_t v;
         if (!micropy_mpz_as_int_checked(mp_state, &self->mpz, &v)) {
-            return self->mpz.neg ? MP_SMALL_INT_MIN : MP_SMALL_INT_MAX;
+            const mp_int_t max = (mp_int_t)(((mp_uint_t)-1) >> 1);
+            return self->mpz.neg ? -max - 1 : max;
         }
         return v;
     }
