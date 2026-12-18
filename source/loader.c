@@ -111,13 +111,20 @@ int read_buffer(const char *file_path, uint8_t **buf, size_t *size) {
 int write_buffer(const char *file_path, const uint8_t *buf, size_t size)
 {
 	FILE *fp;
+	int ret = 0;
 
 	if ((fp = fopen(file_path, "wb")) == NULL)
 		return -1;
-	fwrite(buf, 1, size, fp);
-	fclose(fp);
 
-	return 0;
+	if (fwrite(buf, 1, size, fp) != size)
+		ret = -1;
+
+	// buffered data may only reach the device here (e.g. a network file):
+	// a failed close means the file is incomplete
+	if (fclose(fp) != 0)
+		ret = -1;
+
+	return ret;
 }
 
 static void clean_eol(char * str)
