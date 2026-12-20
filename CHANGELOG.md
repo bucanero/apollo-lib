@@ -1,5 +1,34 @@
 # Changelog
 
+## 3.0.2 — 2026-12-20
+
+Changes since [v3.0.0](https://github.com/bucanero/apollo-lib/releases/tag/v3.0.0).
+
+### ✨ New features
+
+- **MicroPython on PS2 and Dreamcast** ([#80](https://github.com/bucanero/apollo-lib/pull/80)): Python codes now run on both. The heap is 1 MB on PS2 and 512 KB on Dreamcast, plus the save's size. `sys.platform` is `"apollo-ps2"` or `"apollo-dc"`.
+- **Builds without Python** ([#80](https://github.com/bucanero/apollo-lib/pull/80)): with `APOLLO_NO_PYTHON`, Python codes are still listed, but disabled so they can't be applied.
+- **Python `int.from_bytes()` and `int.to_bytes()`** ([#82](https://github.com/bucanero/apollo-lib/pull/82)) accept the `'big'` byte order (`'little'` stays the default), and `from_bytes()` reads values larger than 64 bits.
+
+### 🐛 Fixes
+
+- **BSD byte order on little-endian hosts** ([#79](https://github.com/bucanero/apollo-lib/pull/79)):
+  - `xor()` results were written back with their bytes reversed, and `right()` or `+n` on them used a different byte than on the PS3.
+  - `set [var]:` with a hex literal (`"0A00"`), a quoted string, or a copy of a 2-, 4- or 8-byte variable wrote the value back to front.
+- **`write_buffer()` reports failed writes** ([#82](https://github.com/bucanero/apollo-lib/pull/82)): a short write or a failed close (e.g. a full drive or a network file) now returns `-1` instead of `0`.
+- **MicroPython** ([#80](https://github.com/bucanero/apollo-lib/pull/80), [#82](https://github.com/bucanero/apollo-lib/pull/82)):
+  - Slices whose bounds are long ints (e.g. results of arithmetic above 2^62) were read wrongly, and very large bounds raised `OverflowError`. They're now clipped to the sequence, as in CPython (`b"abc"[:1 << 70] == b"abc"`).
+  - `int.to_bytes()` with length `0` wrote one byte past the buffer.
+  - `zlib` compression took its work buffer from the Python heap and could run out of memory on large data. It now uses `malloc`.
+  - `zlib` decompression leaked the zlib stream and its buffer when it ran out of memory.
+  - PS2: `setjmp` buffers weren't 16-byte aligned, so the EE's 128-bit stores overwrote the previous exception handler and broke the handler chain.
+
+### 📚 Docs and tests
+
+- CI runs the test suite on a big-endian host ([#78](https://github.com/bucanero/apollo-lib/pull/78)), and a new test checks that Save Wizard codes without a byte-order prefix follow the host's order.
+- New BSD tests cover `xor()` and `set` byte order ([#79](https://github.com/bucanero/apollo-lib/pull/79)).
+- README: updated links and dependencies.
+
 ## 3.0.0 — 2026-10-08
 
 Changes since [v2.1.0](https://github.com/bucanero/apollo-lib/releases/tag/v2.1.0).
